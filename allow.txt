@@ -14,11 +14,13 @@
 #   owner/repo  the GitHub slug of the scanned repository (case-insensitive);
 #               the gate gets it from --repo-slug, or from the `origin` remote
 #   path-glob   repo-relative; `*` and `?` stay inside one directory, `**/`
-#               spans any number, and `**` alone matches every path
-#   word        lower case, and present in words.txt
+#               spans any number, and `**` alone matches every path; for a
+#               space in a path write `?`
+#   word        lower-case letters only; a word of words.txt, or one that
+#               contains a substring stem of it
 # Every entry sits under a `#` comment giving its reason; one comment covers
 # every entry that follows it, up to the next blank line. An entry with no
-# reason, a malformed line or an unknown word makes the gate exit 2. Entries
+# reason, a malformed line or any other word makes the gate exit 2. Entries
 # apply to files only, never to commit messages; a single line is better
 # served by the inline marker `spelling: allow`.
 #

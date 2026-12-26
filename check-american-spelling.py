@@ -5,11 +5,13 @@ WHAT IT CHECKS. With B = the merge-base of HEAD and --base (default
 origin/main):
 
   * every line ADDED in `git diff B HEAD` (renames detected, so a moved file
-    is not a rewritten one; binary and deleted files carry no added lines);
+    is not a rewritten one; deleted files and files git calls binary, by
+    their content or by .gitattributes, carry no added lines);
   * every line of every commit message in B..HEAD.
 
 Existing text is not scanned: it is fixed when it is touched. `--all` scans
-every tracked text file instead, REPORT-ONLY (always exit 0), for audits.
+every tracked text file of the work tree instead, for audits: REPORT-ONLY, so
+findings exit 0 too, and only an error that stops the gate exits 2.
 File names, PR titles and PR bodies are never seen.
 
 DETECTION IS AN EXPLICIT WORD LIST, never a suffix rule. "-ise" rules flag
@@ -50,11 +52,13 @@ own British parameter name):
         does not exist is exit 2.
     An entry applies only when its `owner/repo` is the repository being
     scanned, named by --repo-slug, or else derived from the scanned
-    repository's `origin` remote URL; with neither, no entry applies and a note
-    goes to stderr. Globs are repo-relative: `*` and `?` stay inside one
-    directory, `**/` spans any number. An entry with no reason, a malformed
-    line, or a word the gate can never flag (neither a listed word nor one
-    containing a substring stem) is an error (exit 2), not a silent no-op. A
+    repository's `origin` remote URL (a local path names no repository); with
+    neither, no entry applies and a note goes to stderr. Globs are
+    repo-relative: `*` and `?` stay inside one directory, `**/` spans any
+    number, `**` alone matches every path. An entry with no reason, a malformed
+    line, or a word the gate can never flag (not lower-case letters only, or
+    neither a listed word nor one containing a substring stem) is an error
+    (exit 2), not a silent no-op. A
     substring hit is skipped by an entry naming its stem or the whole piece.
     Entries apply to files only, never to commit messages.
     (--allow-file <path> replaces allow.txt; it exists for the test suite.);
@@ -77,8 +81,9 @@ Run:  python check-american-spelling.py [--repo <path>] [--base <ref>]
                                         [--repo-slug <owner/repo>]
                                         [--private-allow <path>] [--words <path>]
       python check-american-spelling.py --all      (audit, report only)
-Exit: 0 clean, 1 findings, 2 usage, word-list, allow-file, base, shallow or
-      merge-base error.
+      python check-american-spelling.py --version
+Exit: 0 clean, 1 findings, 2 usage, git, word-list, allow-file, base, shallow
+      or merge-base error.
 """
 import argparse
 import os
@@ -110,6 +115,9 @@ WORD = re.compile(r"^[a-z]+$")
 SLUG = re.compile(r"^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$")
 # https://github.com/o/r(.git), git@github.com:o/r(.git), ssh://git@github.com/o/r(.git)
 REMOTE_SLUG = re.compile(r"[:/]([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?$")
+# What makes a remote a URL with a host: `scheme://` other than file, or `host:`. One letter
+# before the colon is a Windows drive.
+REMOTE_HOST = re.compile(r"^(?:(?!file:)[A-Za-z][A-Za-z0-9+.-]*://|[^/\\:]{2,}:(?!//))", re.IGNORECASE)
 
 
 # ---- the word list --------------------------------------------------------------
@@ -263,8 +271,9 @@ def glob_to_regex(glob):
 
 def parse_allow(text, words, stems=None):
     """[(slug, glob regex, glob, word)], slug lower case. Every entry sits under a
-    `#` reason comment; a blank line ends a reason. The word is a listed word or
-    contains a substring stem: any other word could never be flagged."""
+    `#` reason comment; a blank line ends a reason. The word is lower-case letters
+    only, and is a listed word or contains a substring stem: any other word could
+    never be flagged."""
     stems = stems or {}
     entries, have_reason = [], False
     for n, raw in enumerate(text.splitlines(), 1):
@@ -278,11 +287,14 @@ def parse_allow(text, words, stems=None):
         parts = line.split()
         if len(parts) != 3:
             raise AllowError("line %d: expected `<owner/repo> <path-glob> <word>`, got %r" % (n, raw))
-        slug, glob, word = parts[0], parts[1], parts[2].lower()
+        slug, glob, word = parts
         if not SLUG.match(slug):
             raise AllowError("line %d: %r is not an `owner/repo` slug" % (n, slug))
         if not have_reason:
             raise AllowError("line %d: entry %r has no `#` reason comment above it" % (n, line))
+        if not WORD.match(word):
+            raise AllowError("line %d: %r is not lower-case letters only, so it can never match: "
+                             "name the one piece the gate reports, in lower case" % (n, word))
         if word not in words and not any(s in word for s in stems):
             raise AllowError("line %d: %r is not in the gate's British word list and contains "
                              "no substring stem" % (n, word))
@@ -310,16 +322,24 @@ def allowed(entries, path, word, stem=None):
 
 
 def slug_from_url(url):
-    """`owner/repo` from a remote URL, or None."""
-    m = REMOTE_SLUG.search(url.strip())
+    """`owner/repo` from a remote URL, or None (also for a local path, which names no host)."""
+    url = url.strip()
+    m = REMOTE_SLUG.search(url) if REMOTE_HOST.match(url) else None
     return "%s/%s" % (m.group(1), m.group(2)) if m else None
 
 
 # ---- git ------------------------------------------------------------------------
 
+class GitError(Exception):
+    pass
+
+
 def git(repo, args):
-    p = subprocess.run(["git", "-C", repo, "-c", "core.quotepath=false"] + args,
-                       capture_output=True)
+    try:
+        p = subprocess.run(["git", "-C", repo, "-c", "core.quotepath=false"] + args,
+                           capture_output=True)
+    except OSError as exc:
+        raise GitError("cannot run git: %s" % exc)
     return (p.returncode, p.stdout.decode("utf-8", "replace"),
             p.stderr.decode("utf-8", "replace").strip())
 
@@ -329,7 +349,9 @@ HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
 def _diff_path(header):
     """The path of a `+++ b/<path>` header line, or None for /dev/null."""
-    name = header[4:].rstrip("\n")
+    # git ends the header with a tab when the name has a space in it. A tab that belongs to
+    # the name is written as \t inside quotes.
+    name = header[4:].rstrip("\n\t")
     if name.startswith('"') and name.endswith('"'):
         name = name[1:-1].encode("latin-1", "replace").decode("unicode_escape", "replace")
     if name == "/dev/null":
@@ -364,15 +386,15 @@ def added_lines(diff_text):
 
 
 def commit_messages(repo, rev_range):
-    rc, out, err = git(repo, ["log", "--no-color", "--format=%H%x00%B%x1e", rev_range])
+    # -z ends each record with a NUL, the one character a commit message cannot hold.
+    rc, out, err = git(repo, ["log", "--no-color", "-z", "--format=%H%n%B", rev_range])
     if rc != 0:
         raise RuntimeError(err or "git log failed")
-    for rec in out.split("\x1e"):
-        rec = rec.lstrip("\n")
+    for rec in out.split("\x00"):
         if not rec:
             continue
-        sha, _, body = rec.partition("\x00")
-        yield sha.strip(), body
+        sha, _, body = rec.partition("\n")
+        yield sha, body
 
 
 def _same_dir(a, b):
@@ -402,7 +424,7 @@ def scan_branch(repo, base, words, allow, skip, stems=None):
     if rc != 0 or not mb:
         raise ValueError("no merge-base between %s and HEAD." % base)
     findings = []
-    rc, diff, err = git(repo, ["diff", "--no-color", "--no-ext-diff", "--unified=0",
+    rc, diff, err = git(repo, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=0",
                                "--find-renames", "--src-prefix=a/", "--dst-prefix=b/", mb, "HEAD"])
     if rc != 0:
         raise ValueError("git diff failed: %s" % err)
@@ -443,6 +465,14 @@ def scan_all(repo, words, allow, skip, stems=None):
 
 
 def main(argv=None):
+    try:
+        return _main(argv)
+    except GitError as exc:
+        print("american-spelling: BLOCKED: %s" % exc)
+        return 2
+
+
+def _main(argv):
     ap = argparse.ArgumentParser(
         prog="check-american-spelling.py",
         description="Fail when the lines a branch adds, or its commit messages, use British "
@@ -453,7 +483,7 @@ def main(argv=None):
                     help="ref whose merge-base with HEAD bounds the check (default origin/main)")
     ap.add_argument("--repo-slug", default=None, metavar="OWNER/REPO",
                     help="the scanned repository's GitHub slug, which selects its entries in "
-                         "allow.txt (default: derived from the `origin` remote URL)")
+                         "the allow files (default: derived from the `origin` remote URL)")
     ap.add_argument("--words", default=DEFAULT_WORDS,
                     help="the British -> American word list (default: words.txt beside this "
                          "script)")
@@ -465,7 +495,7 @@ def main(argv=None):
                     help="TEST ONLY: replace the bundled allow.txt (default: allow.txt beside "
                          "this script)")
     ap.add_argument("--all", action="store_true",
-                    help="scan every tracked text file; report only, always exit 0")
+                    help="scan every tracked text file; report only: findings exit 0 too")
     ap.add_argument("--version", action="version", version="american-spelling " + __version__)
     try:
         args = ap.parse_args(argv)
@@ -481,7 +511,7 @@ def main(argv=None):
 
     try:
         words, stems = load_word_file(args.words)
-    except (WordsError, OSError) as exc:
+    except (WordsError, OSError, UnicodeDecodeError) as exc:
         print("american-spelling: BLOCKED: word list %s: %s" % (args.words, exc))
         return 2
 
@@ -499,7 +529,7 @@ def main(argv=None):
     for path in allow_files:
         try:
             all_entries += load_allow(path, words, stems)
-        except (AllowError, OSError) as exc:
+        except (AllowError, OSError, UnicodeDecodeError) as exc:
             print("american-spelling: BLOCKED: allow file %s: %s" % (path, exc))
             return 2
     slug = args.repo_slug
@@ -508,7 +538,7 @@ def main(argv=None):
         slug = slug_from_url(url) if rc == 0 else None
     if slug is None:
         sys.stderr.write("american-spelling: note: no --repo-slug and no `owner/repo` in the "
-                         "origin remote URL, so no allow.txt entry applies.\n")
+                         "origin remote URL, so no allow-file entry applies.\n")
     allow = entries_for(all_entries, slug)
     skip = set(SELF_SKIP) if _same_dir(repo, HERE) else set()
 

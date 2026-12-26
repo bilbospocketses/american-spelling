@@ -3,7 +3,8 @@
 # `build-and-test` is the required status check in the main branch ruleset. It is an
 # aggregate over the jobs below and passes only when every one of them succeeded:
 #   - tests (ubuntu, windows): the suite on real git fixtures, offline;
-#   - spelling: the gate run on this repository itself (added lines + commit messages);
+#   - spelling: the gate run on this repository itself (added lines + commit messages). On a push
+#     to main there is nothing to compare, so it checks nothing there: the pull request did;
 #   - allow-public: every repository named in allow.txt is public.
 # No job is path-filtered: a required check must report on every pull request.
 #

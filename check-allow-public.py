@@ -14,9 +14,9 @@ malformed allow.txt fails here as well.
 Stdlib only, Python 3. ASCII only.
 
 Run:  python check-allow-public.py [--allow-file <path>] [--words <path>]
-Exit: 0 every repository is public, 1 any repository is private, missing or
-      not answered as public, 2 usage, allow-file or network error (including
-      the anonymous API rate limit).
+Exit: 0 every repository is public, 1 any repository is private or missing,
+      2 none is, but one could not be asked about (a network error or the
+      anonymous API rate limit), or a usage, allow-file or word-list error.
 """
 import argparse
 import importlib.util
@@ -66,10 +66,20 @@ def verdict(slug, fetcher=fetch):
     return "error: HTTP %s" % status
 
 
+class Blocked(Exception):
+    pass
+
+
 def slugs_in(allow_path, words_path):
     gate = _gate()
-    words, stems = gate.load_word_file(words_path)
-    entries = gate.load_allow(allow_path, words, stems)
+    try:
+        words, stems = gate.load_word_file(words_path)
+    except Exception as exc:  # the gate's WordsError, OSError or UnicodeDecodeError
+        raise Blocked("word list %s: %s" % (words_path, exc))
+    try:
+        entries = gate.load_allow(allow_path, words, stems)
+    except Exception as exc:  # the gate's AllowError, OSError or UnicodeDecodeError
+        raise Blocked("allow file %s: %s" % (allow_path, exc))
     return sorted(set(e[0] for e in entries))
 
 
@@ -85,25 +95,23 @@ def main(argv=None, fetcher=fetch):
         return 2 if exc.code else 0
     try:
         slugs = slugs_in(args.allow_file, args.words)
-    except Exception as exc:  # the gate's AllowError/WordsError, or OSError
-        print("allow-public: BLOCKED: %s: %s" % (args.allow_file, exc))
+    except Blocked as exc:
+        print("allow-public: BLOCKED: %s" % exc)
         return 2
-    worst = 0
+    private = unknown = False
     for slug in slugs:
         v = verdict(slug, fetcher)
         print("%s: %s" % (slug, v))
-        if v == "not-public":
-            worst = max(worst, 1)
-        elif v != "public":
-            worst = 2
-    if worst == 1:
+        private = private or v == "not-public"
+        unknown = unknown or v not in ("public", "not-public")
+    if private:
         print("FAIL: allow.txt names a repository that is not public. Private repositories "
               "belong in the private allow file, never here.")
-    elif worst == 2:
+    if unknown:
         print("BLOCKED: could not confirm every repository is public.")
-    else:
+    if not private and not unknown:
         print("allow-public: %d repository(ies), all public" % len(slugs))
-    return worst
+    return 1 if private else 2 if unknown else 0
 
 
 if __name__ == "__main__":
