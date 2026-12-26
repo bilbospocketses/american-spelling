@@ -37,7 +37,7 @@ WHAT THIS PINS, and the direction in which each defect would read as a pass:
   * the git settings log.showSignature and i18n.logOutputEncoding change nothing:
     a signature is not read as message text, and no message is hidden;
   * a path that the output's encoding cannot hold is printed escaped, and the exit
-    code stays the one of the table;
+    code stays the one of the table, also with no standard output at all;
   * no git on the PATH, and a word list or allow file that is not UTF-8, are
     exit 2 with BLOCKED, never the exit 1 of a finding;
   * check-allow-public.py passes only a 200 with "private": false, and fails
@@ -1136,6 +1136,23 @@ def test_unencodable_path():
           p.returncode == 2 and "BLOCKED: word list" in out and shown in out, out)
 
 
+# Python sets sys.stdout to None when it starts with a closed standard output.
+NO_STDOUT = ("import runpy, sys; sys.stdout = None; sys.argv = sys.argv[1:]; "
+             "runpy.run_path(sys.argv[0], run_name='__main__')")
+
+
+def test_no_stdout():
+    repo = new_repo({"z.txt": "z\n"})
+    commit(repo, "plain", {"a.txt": "the color\n"})
+    p = subprocess.run([sys.executable, "-c", NO_STDOUT, GATE, "--repo", repo], capture_output=True)
+    check("no standard output: a clean branch is still exit 0",
+          p.returncode == 0, p.stderr.decode("utf-8", "replace"))
+    p = subprocess.run([sys.executable, "-c", NO_STDOUT, os.path.join(REPO, "check-allow-public.py"),
+                        "--words", os.path.join(TMP_ROOT, "no-words.txt")], capture_output=True)
+    check("public check: no standard output and a missing word list is still exit 2",
+          p.returncode == 2, p.stderr.decode("utf-8", "replace"))
+
+
 def test_units():
     gate = load("_spell_units")
     words = gate.load_words(WORDS)
@@ -1350,7 +1367,7 @@ def test_mutants():
 
 def main():
     for t in (test_units, test_cli_basics, test_real_gate, test_allow_slug,
-              test_allow_slug_from_remote, test_allow_file_errors, test_unencodable_path,
+              test_allow_slug_from_remote, test_allow_file_errors, test_unencodable_path, test_no_stdout,
               test_allow_space_path, test_allow_never_in_commit_messages, test_allow_substring, test_bundled_allow,
               test_private_allow,
               test_allow_public_check, test_words_file,

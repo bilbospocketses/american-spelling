@@ -30,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   character was not checked.
 - A `textconv` filter in the git settings no longer hides what a branch adds, and an
   `i18n.logOutputEncoding` such as UTF-16 no longer hides its commit messages.
-- With `log.showSignature` on, a finding in a commit message is named with its commit again.
+- With `log.showSignature` on, a finding in a commit message is named with its commit.
 - A path that the output's encoding cannot hold is printed escaped. It ended in a traceback and exit 1.
 - A quoted path keeps letters such as Japanese ones, so an allow entry can name it.
 - `check-allow-public.py` exits 2 when an answer is cut off in the middle. It ended in a traceback and

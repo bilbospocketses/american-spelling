@@ -590,5 +590,6 @@ def _main(argv):
 
 if __name__ == "__main__":
     # A path the output's encoding cannot hold is printed escaped, never a traceback.
-    sys.stdout.reconfigure(errors="backslashreplace")
+    if sys.stdout is not None:  # None when started with a closed standard output
+        sys.stdout.reconfigure(errors="backslashreplace")
     sys.exit(main())

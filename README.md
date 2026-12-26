@@ -252,7 +252,7 @@ python check-allow-public.py    # needs the network: every allow.txt repository 
 ```
 
 The suite builds real git repositories in a temporary directory. It also breaks the gate on
-purpose in fifteen ways (no camelCase cut, substring matching, ignoring the substring stems,
+purpose in seventeen ways (no camelCase cut, substring matching, ignoring the substring stems,
 diffing from `main`'s tip, reading commit messages over all history, and more) and checks that
 each break turns a case red. CI runs it on Linux and Windows, and runs the gate on this repository's own pull requests.
 When the gate checks its own repository, it skips the files that have to spell the British
