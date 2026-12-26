@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   capitals, digits, `_` or `-` were read, but one with `_`, `-` or a digit could never match, and a
   camelCase one matched only the same letters written as one word. Write the piece the gate reports.
 - A remote that is a local path no longer gives a repository name. `/srv/git/acme/widgets` was read as
-  `acme/widgets`; now no allow entry applies and the gate says so. Pass `--repo-slug` there.
+  `acme/widgets`; now no allow entry applies and the gate says so. Pass `--repo-slug` there, and for
+  a one-letter SSH host alias (`x:acme/widgets`), which looks like a Windows drive.
 - `check-allow-public.py` exits 1, not 2, when one repository is private and another could not be
   asked about, and it says both. When the word list is at fault, it names that file and not the allow file.
 - The README says what `.gitattributes` keeps from the gate, how files are read, what `--all` reads and
@@ -27,7 +28,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A commit message with the control character 0x1e in it is read to its end. What came after the
   character was not checked.
-- A `textconv` filter in the git settings no longer hides what a branch adds.
+- A `textconv` filter in the git settings no longer hides what a branch adds, and an
+  `i18n.logOutputEncoding` such as UTF-16 no longer hides its commit messages.
+- With `log.showSignature` on, a finding in a commit message is named with its commit again.
+- A path that the output's encoding cannot hold is printed escaped. It ended in a traceback and exit 1.
+- A quoted path keeps letters such as Japanese ones, so an allow entry can name it.
+- `check-allow-public.py` exits 2 when an answer is cut off in the middle. It ended in a traceback and
+  exit 1, the code of a private repository.
 - A path with a space in it is matched by an allow entry that ends in a name or a suffix, such as
   `**/*.txt`, and is printed without a tab at its end.
 - No `git` on the `PATH`, and a word list or allow file that is not UTF-8, exit 2 with a message. They

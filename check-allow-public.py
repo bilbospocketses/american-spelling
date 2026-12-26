@@ -16,9 +16,11 @@ Stdlib only, Python 3. ASCII only.
 Run:  python check-allow-public.py [--allow-file <path>] [--words <path>]
 Exit: 0 every repository is public, 1 any repository is private or missing,
       2 none is, but one could not be asked about (a network error or the
-      anonymous API rate limit), or a usage, allow-file or word-list error.
+      anonymous API rate limit), or a usage, allow-file, word-list or
+      gate-script error.
 """
 import argparse
+import http.client
 import importlib.util
 import json
 import os
@@ -40,7 +42,7 @@ def _gate():
 
 def fetch(slug):
     """(HTTP status, parsed JSON body or None) for the repository SLUG, unauthenticated.
-    Raises OSError on a network failure."""
+    Raises OSError or http.client.HTTPException on a network failure."""
     req = urllib.request.Request(API + slug, headers={
         "Accept": "application/vnd.github+json",
         "User-Agent": "american-spelling-allow-check"})
@@ -55,7 +57,7 @@ def verdict(slug, fetcher=fetch):
     """'public', 'not-public' (private or missing) or 'error: <why>' for SLUG."""
     try:
         status, body = fetcher(slug)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         return "error: %s" % exc
     if status == 200 and isinstance(body, dict) and body.get("private") is False:
         return "public"
@@ -71,7 +73,10 @@ class Blocked(Exception):
 
 
 def slugs_in(allow_path, words_path):
-    gate = _gate()
+    try:
+        gate = _gate()
+    except Exception as exc:  # missing, or not a program Python can load
+        raise Blocked("gate script check-american-spelling.py: %s" % exc)
     try:
         words, stems = gate.load_word_file(words_path)
     except Exception as exc:  # the gate's WordsError, OSError or UnicodeDecodeError
@@ -115,4 +120,6 @@ def main(argv=None, fetcher=fetch):
 
 
 if __name__ == "__main__":
+    # A path the output's encoding cannot hold is printed escaped, never a traceback.
+    sys.stdout.reconfigure(errors="backslashreplace")
     sys.exit(main())

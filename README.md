@@ -114,8 +114,9 @@ file is read. A path that is given but does not exist stops the gate with exit 2
 
 Allow entries apply only to the repository they name. The gate takes the name from
 `--repo-slug <owner/repo>`, or derives it from the scanned repository's `origin` remote URL
-(HTTPS or SSH; a local path names no repository). If neither works, no allow entry applies, and
-the gate says so on stderr.
+(HTTPS or SSH; a local path names no repository). A one-letter SSH host alias, `x:owner/repo`, looks
+like a Windows drive and names none either. If neither works, no allow entry applies, and the gate
+says so on stderr.
 
 ## Command line
 

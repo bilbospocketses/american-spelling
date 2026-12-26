@@ -354,7 +354,9 @@ def _diff_path(header):
     # the name is written as \t inside quotes.
     name = header[4:].rstrip("\n\t")
     if name.startswith('"') and name.endswith('"'):
-        name = name[1:-1].encode("latin-1", "replace").decode("unicode_escape", "replace")
+        # The escapes stand for bytes (\346 is one byte of a UTF-8 letter), so undo them as bytes.
+        name = (name[1:-1].encode("utf-8").decode("unicode_escape", "replace")
+                .encode("latin-1", "replace").decode("utf-8", "replace"))
     if name == "/dev/null":
         return None
     return name[2:] if name.startswith("b/") else name
@@ -388,7 +390,10 @@ def added_lines(diff_text):
 
 def commit_messages(repo, rev_range):
     # -z ends each record with a NUL, the one character a commit message cannot hold.
-    rc, out, err = git(repo, ["log", "--no-color", "-z", "--format=%H%n%B", rev_range])
+    # The other two undo git settings: a signature would be read as message text, and a message
+    # in another encoding would not be read at all.
+    rc, out, err = git(repo, ["log", "--no-color", "--no-show-signature", "--encoding=UTF-8", "-z",
+                              "--format=%H%n%B", rev_range])
     if rc != 0:
         raise RuntimeError(err or "git log failed")
     for rec in out.split("\x00"):
@@ -584,4 +589,6 @@ def _main(argv):
 
 
 if __name__ == "__main__":
+    # A path the output's encoding cannot hold is printed escaped, never a traceback.
+    sys.stdout.reconfigure(errors="backslashreplace")
     sys.exit(main())
