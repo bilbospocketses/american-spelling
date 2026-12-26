@@ -116,8 +116,9 @@ SLUG = re.compile(r"^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$")
 # https://github.com/o/r(.git), git@github.com:o/r(.git), ssh://git@github.com/o/r(.git)
 REMOTE_SLUG = re.compile(r"[:/]([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?$")
 # What makes a remote a URL with a host: `scheme://` other than file, or `host:`. One letter
-# before the colon is a Windows drive.
-REMOTE_HOST = re.compile(r"^(?:(?!file:)[A-Za-z][A-Za-z0-9+.-]*://|[^/\\:]{2,}:(?!//))", re.IGNORECASE)
+# before the colon is a Windows drive; an IPv6 address stands in brackets, `[::1]:o/r`.
+REMOTE_HOST = re.compile(r"^(?:(?!file:)[A-Za-z][A-Za-z0-9+.-]*://|[^/\\:]{2,}:(?!//)|\[[^\]/\\]+\]:)",
+                         re.IGNORECASE)
 
 
 # ---- the word list --------------------------------------------------------------

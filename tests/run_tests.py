@@ -51,7 +51,8 @@ WHAT THIS PINS, and the direction in which each defect would read as a pass:
   * a base ref that does not resolve is exit 2, and so is a SHALLOW clone --
     with no merge-base (it would compare against nothing) and with one whose
     parents are cut off (it would read history down to the cut);
-  * --all scans every tracked text file, skips binary files, and always exits 0;
+  * --all scans every tracked text file and skips binary files: findings exit 0,
+    setup errors exit 2;
   * MUTANTS: the gate is loaded by path and broken on purpose -- no camelCase
     cut, `_` or `-` kept inside a word, substring matching instead of whole
     words, the substring stems ignored, context and removed lines counted as
@@ -546,7 +547,8 @@ def test_allow_slug_from_remote():
     allow = allow_file(ACME_ALLOW)
     for url in ("https://github.com/acme/widgets.git", "https://github.com/acme/widgets",
                 "git@github.com:acme/widgets.git", "ssh://git@github.com/acme/widgets.git",
-                "http://127.0.0.1:8080/git/acme/widgets", "gh:acme/widgets"):
+                "http://127.0.0.1:8080/git/acme/widgets", "gh:acme/widgets",
+                "[::1]:acme/widgets.git", "git@[::1]:acme/widgets"):
         repo = _build_draw()
         git(repo, "remote", "add", "origin", url)
         code, out, err = run_cli_split(repo, "--allow-file", allow)
@@ -760,10 +762,13 @@ def test_allow_public_check():
         code = checker.main(["--allow-file", allow_file("# a\npub/one ** colour\n")],
                             fetcher=fetcher)
     check("public check: a file naming only public repos passes (exit 0)", code == 0)
-    with contextlib.redirect_stdout(io.StringIO()):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
         code = checker.main(["--allow-file", allow_file("# a\nx/y ** colour\n")],
                             fetcher=_fake_fetcher({"x/y": (500, None)}))
-    check("public check: an unconfirmed repo is exit 2", code == 2)
+    check("public check: an unconfirmed repo is exit 2 with BLOCKED, never `all public`",
+          code == 2 and "BLOCKED: " in out.getvalue() and "all public" not in out.getvalue(),
+          out.getvalue())
     table["x/y"] = (500, None)
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
@@ -777,6 +782,19 @@ def test_allow_public_check():
                             fetcher=fetcher)
     check("public check: a missing word list is exit 2, and the allow file is not blamed",
           code == 2 and "no-words.txt" in out.getvalue() and allow not in out.getvalue(), out.getvalue())
+    folder = tempfile.mkdtemp(prefix="latin-")
+    write(folder, "bad.txt", b"# caf\xe9\npub/one ** colour\n")
+    bad = os.path.join(folder, "bad.txt")
+    for flag, what in (("--words", "word list"), ("--allow-file", "allow file")):
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                code = checker.main([flag, bad], fetcher=fetcher)
+        except UnicodeDecodeError as exc:  # a traceback is exit 1, the code of a private repo
+            code = repr(exc)
+        check("public check: %s with a file that is not UTF-8 is exit 2 with BLOCKED, named" % flag,
+              code == 2 and "BLOCKED: %s %s: " % (what, bad) in out.getvalue(),
+              "%s %s" % (code, out.getvalue()))
     with contextlib.redirect_stdout(io.StringIO()):
         code = checker.main(["--allow-file", allow_file("pub/one ** colour\n")], fetcher=fetcher)
     check("public check: a malformed allow file is exit 2", code == 2)
