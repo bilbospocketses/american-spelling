@@ -43,8 +43,9 @@ WHAT THIS PINS, and the direction in which each defect would read as a pass:
   * check-allow-public.py passes only a 200 with "private": false, and fails
     a private repo, a 404, a rate limit or a network error (the API is mocked:
     the suite stays offline); without a gate script it can load it is exit 2;
-    with GITHUB_TOKEN set it asks with that token, which changes no verdict and
-    never stands in the output; a refusal is printed with GitHub's reason;
+    with GITHUB_TOKEN set it asks with that token, which makes nothing pass that
+    is not public and never stands in the output; a refusal is printed with
+    GitHub's reason;
   * the word list is the data file (words.txt, or --words): a word it lists is
     found, a word it does not list is not, and a malformed, duplicated,
     self-mapping, empty or missing list is exit 2;
@@ -964,6 +965,13 @@ def test_allow_public_token():
         code, out, asked = _ask({"x/y": (503, {}, body, missing)})
         check("public check: a refusal %s still names its status, exit 2" % label,
               code == 2 and "x/y: error: HTTP 503\n" in out, (code, out))
+    for status, want in ((403, 2), (404, 1), (200, 2)):
+        try:
+            code, out, asked = _ask({"x/y": (status, {}, b"[" * 200000, 0)})
+        except RecursionError as exc:  # a traceback is exit 1, the code of a private repo
+            code, out = repr(exc), ""
+        check("public check: a %d whose body is nested too deeply to be read is exit %d" % (status, want),
+              code == want and "x/y: " in out, (code, out))
     code, out, asked = _ask({"x/y": (500, {}, b'{"message": "a\\n::error::b\\u001b[31m"}', 0)})
     check("public check: GitHub's message is printed on one line, without control characters",
           code == 2 and "x/y: error: HTTP 500: a ::error::b [31m\n" in out, (code, out))
@@ -987,8 +995,10 @@ def test_allow_public_token():
         workflow = fh.read()
     step = re.search(r"(?m)^        run: .* python check-allow-public\.py\n        env:\n"
                      r"          GITHUB_TOKEN: \$\{\{ github\.token \}\}\n", workflow)
-    check("ci.yml: the job's token goes to the allow-public step and to no other; the workflow may only read",
-          step and len(re.findall(r"github\.token|secrets\.", workflow)) == 1
+    check("ci.yml names the token in the allow-public step only",
+          step and len(re.findall(r"github\.token|secrets\.", workflow)) == 1)
+    check("ci.yml: the workflow may only read, and no job has permissions of its own",
+          workflow.count("permissions:") == 1
           and re.findall(r"(?m)^ *permissions:\n(?: +.*\n)+", workflow) == ["permissions:\n  contents: read\n"])
 
 

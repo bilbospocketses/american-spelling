@@ -103,8 +103,9 @@ python check-allow-public.py
 ```
 
 It asks anonymously, or with the token in the environment variable `GITHUB_TOKEN`, as CI does.
-The token changes no verdict and is never printed. When GitHub refuses to answer, the check
-exits 2 and prints GitHub's reason and the rate limit.
+The token never makes a repository pass that is not public, and it is never printed. When GitHub
+refuses to answer, the check exits 2 (1 if another repository is not public) and prints GitHub's
+reason and the rate limit.
 
 ### Private repositories: a private allow file
 

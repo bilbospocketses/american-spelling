@@ -10,8 +10,9 @@ in the file.
 
 With a token in the environment variable GITHUB_TOKEN it asks with that token,
 as CI does: GitHub counts those questions by themselves, while anonymous ones
-share a small limit with every caller at the same address. The token changes no
-verdict, since the answer's own `private` field decides, and it is never printed.
+share a small limit with every caller at the same address. The token never makes
+a repository pass that is not public, since the answer's own `private` field
+decides, and it is never printed.
 
 The file is parsed with the gate's own parser against words.txt, so a
 malformed allow.txt fails here as well.
@@ -59,7 +60,7 @@ def _reason(exc):
     """What GitHub says about a refusal: its message and the rate-limit headers, on one line."""
     try:
         message = json.loads(exc.read().decode("utf-8"))["message"]
-    except (OSError, ValueError, LookupError, TypeError, http.client.HTTPException):
+    except (OSError, ValueError, LookupError, TypeError, RecursionError, http.client.HTTPException):
         message = None  # no body, a cut-off one, or none of GitHub's: the status still stands
     limits = ["%s: %s" % (name.lower(), value) for name, value in sorted(exc.headers.items())
               if name.lower() == "retry-after" or name.lower().startswith("x-ratelimit-")]
@@ -91,7 +92,7 @@ def verdict(slug, fetcher=fetch):
     """'public', 'not-public' (private or missing) or 'error: <why>' for SLUG."""
     try:
         status, body = fetcher(slug)
-    except (OSError, ValueError, http.client.HTTPException) as exc:
+    except (OSError, ValueError, RecursionError, http.client.HTTPException) as exc:
         return "error: %s" % exc
     if status == 200 and isinstance(body, dict) and body.get("private") is False:
         return "public"
