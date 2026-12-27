@@ -43,6 +43,8 @@ WHAT THIS PINS, and the direction in which each defect would read as a pass:
   * check-allow-public.py passes only a 200 with "private": false, and fails
     a private repo, a 404, a rate limit or a network error (the API is mocked:
     the suite stays offline); without a gate script it can load it is exit 2;
+    with GITHUB_TOKEN set it asks with that token, which changes no verdict and
+    never stands in the output; a refusal is printed with GitHub's reason;
   * the word list is the data file (words.txt, or --words): a word it lists is
     found, a word it does not list is not, and a malformed, duplicated,
     self-mapping, empty or missing list is exit 2;
@@ -79,8 +81,10 @@ Exit: 0 all passed, 1 any failure.
 import atexit
 import contextlib
 import http.client
+import http.server
 import importlib.util
 import io
+import json
 import os
 import pathlib
 import re
@@ -89,6 +93,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, ".."))
@@ -120,6 +125,7 @@ atexit.register(_cleanup)
 # leak into any case; the cases that test the variable set it explicitly.
 PRIVATE_ENV = "AMERICAN_SPELLING_PRIVATE_ALLOW"
 os.environ.pop(PRIVATE_ENV, None)
+os.environ.pop("GITHUB_TOKEN", None)  # the same holds for a token: no case may send a real one
 
 RESULTS = []
 
@@ -877,6 +883,115 @@ def test_allow_public_check():
           code == 0)
 
 
+@contextlib.contextmanager
+def _api(answers):
+    """A stand-in for the GitHub API on the loopback address. ANSWERS maps a slug to (status, headers,
+    body bytes, bytes to declare beyond the body). Yields its base URL and the list of
+    (slug, Authorization header or None) it was asked."""
+    asked = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            slug = self.path[len("/repos/"):]
+            asked.append((slug, self.headers.get("Authorization")))
+            status, headers, body, missing = answers[slug]
+            self.send_response(status)
+            for name, value in headers.items():
+                self.send_header(name, value)
+            self.send_header("Content-Length", str(len(body) + missing))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield "http://127.0.0.1:%d/repos/" % server.server_address[1], asked
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def _ask(answers, token=None, slug="x/y"):
+    """(exit code, output, what the API was asked) of the check of SLUG with GITHUB_TOKEN=TOKEN."""
+    checker = load("_allow_public_token", os.path.join(REPO, "check-allow-public.py"))
+    out = io.StringIO()
+    os.environ["NO_PROXY"] = os.environ["no_proxy"] = "127.0.0.1"
+    if token is not None:
+        os.environ["GITHUB_TOKEN"] = token
+    try:
+        with _api(answers) as (checker.API, asked), contextlib.redirect_stdout(out):
+            code = checker.main(["--allow-file", allow_file("# a\n%s ** colour\n" % slug)])
+    finally:
+        os.environ.pop("GITHUB_TOKEN", None)
+    return code, out.getvalue(), asked
+
+
+def test_allow_public_token():
+    token = "ghs_NotARealToken0123456789"
+    public = {"x/y": (200, {}, b'{"private": false}', 0)}
+    code, out, asked = _ask(public, token)
+    check("public check: with GITHUB_TOKEN set it asks with the token, once",
+          code == 0 and asked == [("x/y", "Bearer " + token)], (code, out, asked))
+    for label, value in (("no", None), ("an empty", ""), ("a blank", " \n")):
+        code, out, asked = _ask(public, value)
+        check("public check: with %s GITHUB_TOKEN it asks without one" % label,
+              code == 0 and asked == [("x/y", None)], (code, out, asked))
+    code, out, asked = _ask(public, token + "\n")
+    check("public check: a line end after the token is not part of it",
+          code == 0 and asked == [("x/y", "Bearer " + token)], (code, out, asked))
+    code, out, asked = _ask({"x/y": (200, {}, b'{"private": true}', 0)}, token)
+    check("public check: a private repository the token can see is still exit 1",
+          code == 1 and "x/y: not-public" in out, (code, out))
+    code, out, asked = _ask({"x/y": (404, {}, b'{"message": "Not Found"}', 0)}, token)
+    check("public check: a 404 to a question with a token is still exit 1",
+          code == 1 and "x/y: not-public" in out, (code, out))
+
+    limit = {"X-RateLimit-Limit": "60", "X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1798336800",
+             "Retry-After": "17", "X-Other": "not named"}
+    code, out, asked = _ask({"x/y": (403, limit, b'{"message": "API rate limit exceeded"}', 0)})
+    check("public check: a refusal is exit 2 and prints GitHub's message and the limit's headers",
+          code == 2 and "x/y: error: HTTP 403: API rate limit exceeded (retry-after: 17, x-ratelimit-limit: 60, "
+                        "x-ratelimit-remaining: 0, x-ratelimit-reset: 1798336800)\n" in out, (code, out))
+    code, out, asked = _ask({"x/y": (401, {}, b'{"message": "Bad credentials"}', 0)}, token)
+    check("public check: a token GitHub does not take is exit 2 with its message, and is not asked again without",
+          code == 2 and "x/y: error: HTTP 401: Bad credentials\n" in out and len(asked) == 1, (code, out, asked))
+    for label, body, missing in (("that is not JSON", b"<html>no</html>", 0), ("that is a list", b"[1]", 0),
+                                 ("whose message is no text", b'{"message": 7}', 0),
+                                 ("cut off in its body", b'{"mess', 9), ("with no body", b"", 0)):
+        code, out, asked = _ask({"x/y": (503, {}, body, missing)})
+        check("public check: a refusal %s still names its status, exit 2" % label,
+              code == 2 and "x/y: error: HTTP 503\n" in out, (code, out))
+    code, out, asked = _ask({"x/y": (500, {}, b'{"message": "a\\n::error::b\\u001b[31m"}', 0)})
+    check("public check: GitHub's message is printed on one line, without control characters",
+          code == 2 and "x/y: error: HTTP 500: a ::error::b [31m\n" in out, (code, out))
+
+    echo = json.dumps({"message": "no access for Bearer %s here" % token}).encode()
+    code, out, asked = _ask({"x/y": (403, {"X-RateLimit-Resource": token}, echo, 0)}, token)
+    check("public check: the token never stands in the output, also when GitHub's message or a header names it",
+          code == 2 and "HTTP 403: no access for Bearer *** here (x-ratelimit-resource: ***)" in out
+          and token not in out, (code, out))
+    for label, bad in (("line end", "ghs_First\nghs_Second"), ("letter no header can carry", "ghs_First\u20acghs_Second")):
+        code, out, asked = _ask(public, bad)
+        check("public check: a token with a %s in it is exit 2, names the variable, and no part is printed or sent" % label,
+              code == 2 and "GITHUB_TOKEN" in out and "ghs_" not in out and asked == [], (code, out, asked))
+    with _api(public) as (other, asked_there):
+        code, out, asked = _ask({"x/y": (301, {"Location": other + "x/y"}, b"", 0)}, token)
+        check("public check: the token is not handed on when GitHub sends the question elsewhere",
+              code == 0 and asked == [("x/y", "Bearer " + token)] and asked_there == [("x/y", None)],
+              (code, out, asked, asked_there))
+
+    with open(os.path.join(REPO, ".github", "workflows", "ci.yml"), encoding="utf-8") as fh:
+        workflow = fh.read()
+    step = re.search(r"(?m)^        run: .* python check-allow-public\.py\n        env:\n"
+                     r"          GITHUB_TOKEN: \$\{\{ github\.token \}\}\n", workflow)
+    check("ci.yml: the job's token goes to the allow-public step and to no other; the workflow may only read",
+          step and len(re.findall(r"github\.token|secrets\.", workflow)) == 1
+          and re.findall(r"(?m)^ *permissions:\n(?: +.*\n)+", workflow) == ["permissions:\n  contents: read\n"])
+
+
 def test_words_file():
     repo = new_repo({"z.txt": "z\n"})
     commit(repo, "words", {"w.txt": "the zorp and the colour\n"})
@@ -1370,7 +1485,7 @@ def main():
               test_allow_slug_from_remote, test_allow_file_errors, test_unencodable_path, test_no_stdout,
               test_allow_space_path, test_allow_never_in_commit_messages, test_allow_substring, test_bundled_allow,
               test_private_allow,
-              test_allow_public_check, test_words_file,
+              test_allow_public_check, test_allow_public_token, test_words_file,
               test_self_skip, test_repo_option, test_binary_and_deleted, test_marked_binary,
               test_blocked_not_a_finding, test_missing_base,
               test_shallow_clone, test_all_mode, test_mutants):

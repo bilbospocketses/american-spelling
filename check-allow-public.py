@@ -3,10 +3,15 @@
 
 allow.txt ships in a public repository, so a private repository's name must
 never appear in it. For every distinct `owner/repo` in the file this asks the
-GitHub API, UNAUTHENTICATED, for https://api.github.com/repos/<owner/repo> and
-fails unless the answer is HTTP 200 with `"private": false`. A 404 fails too:
-to an anonymous caller a private repository and a missing one look the same,
-and neither belongs in the file.
+GitHub API for https://api.github.com/repos/<owner/repo> and fails unless the
+answer is HTTP 200 with `"private": false`. A 404 fails too: to a caller who may
+not see it, a private repository looks like a missing one, and neither belongs
+in the file.
+
+With a token in the environment variable GITHUB_TOKEN it asks with that token,
+as CI does: GitHub counts those questions by themselves, while anonymous ones
+share a small limit with every caller at the same address. The token changes no
+verdict, since the answer's own `private` field decides, and it is never printed.
 
 The file is parsed with the gate's own parser against words.txt, so a
 malformed allow.txt fails here as well.
@@ -15,15 +20,16 @@ Stdlib only, Python 3. ASCII only.
 
 Run:  python check-allow-public.py [--allow-file <path>] [--words <path>]
 Exit: 0 every repository is public, 1 any repository is private or missing,
-      2 none is, but one could not be asked about (a network error or the
-      anonymous API rate limit), or a usage, allow-file, word-list or
-      gate-script error.
+      2 none is, but one could not be asked about (a network error, the API
+      rate limit or a token GitHub does not take; its reason is printed), or
+      a usage, allow-file, word-list or gate-script error.
 """
 import argparse
 import http.client
 import importlib.util
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -40,17 +46,45 @@ def _gate():
     return mod
 
 
+def _token():
+    return os.environ.get("GITHUB_TOKEN", "").strip()
+
+
+def _hide(text):
+    """TEXT without the token, whoever put it there."""
+    return text.replace(_token(), "***") if _token() else text
+
+
+def _reason(exc):
+    """What GitHub says about a refusal: its message and the rate-limit headers, on one line."""
+    try:
+        message = json.loads(exc.read().decode("utf-8"))["message"]
+    except (OSError, ValueError, LookupError, TypeError, http.client.HTTPException):
+        message = None  # no body, a cut-off one, or none of GitHub's: the status still stands
+    limits = ["%s: %s" % (name.lower(), value) for name, value in sorted(exc.headers.items())
+              if name.lower() == "retry-after" or name.lower().startswith("x-ratelimit-")]
+    said = [message if isinstance(message, str) else "", "(%s)" % ", ".join(limits) if limits else ""]
+    return " ".join("".join(ch if ch.isprintable() else " " for ch in " ".join(said)).split())
+
+
 def fetch(slug):
-    """(HTTP status, parsed JSON body or None) for the repository SLUG, unauthenticated.
-    Raises OSError or http.client.HTTPException on a network failure."""
+    """(HTTP status, parsed JSON body) for the repository SLUG, or (HTTP status, GitHub's reason) for
+    a refusal. Raises OSError or http.client.HTTPException on a network failure, and ValueError for a
+    token that no header can carry."""
     req = urllib.request.Request(API + slug, headers={
         "Accept": "application/vnd.github+json",
         "User-Agent": "american-spelling-allow-check"})
+    token = _token()
+    if token:
+        if not re.fullmatch("[!-~]+", token):  # http.client would name the whole header in its error
+            raise ValueError("GITHUB_TOKEN holds a character that a token cannot have")
+        req.add_unredirected_header("Authorization", "Bearer " + token)  # never handed on to another address
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return resp.status, json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        return exc.code, None
+        with exc:
+            return exc.code, _reason(exc)
 
 
 def verdict(slug, fetcher=fetch):
@@ -65,7 +99,7 @@ def verdict(slug, fetcher=fetch):
         return "not-public"
     if status == 404:
         return "not-public"
-    return "error: HTTP %s" % status
+    return "error: HTTP %s%s" % (status, ": " + body if isinstance(body, str) and body else "")
 
 
 class Blocked(Exception):
@@ -106,7 +140,7 @@ def main(argv=None, fetcher=fetch):
     private = unknown = False
     for slug in slugs:
         v = verdict(slug, fetcher)
-        print("%s: %s" % (slug, v))
+        print(_hide("%s: %s" % (slug, v)))
         private = private or v == "not-public"
         unknown = unknown or v not in ("public", "not-public")
     if private:

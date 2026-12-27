@@ -93,14 +93,18 @@ There are **no per-repository allow files**. The gate reads two central ones.
 Adding an exception is a pull request to this repository followed by a new tag, and a
 consumer picks it up by bumping the tag it pins.
 
-CI enforces the public-only rule with `check-allow-public.py`. It asks the GitHub API,
-without authentication, about every repository named in `allow.txt`, and fails unless each
-one answers as public. A 404 fails too: to an anonymous caller a private repository and a
-missing one look the same. **Run it before you push a change to `allow.txt`:**
+CI enforces the public-only rule with `check-allow-public.py`. It asks the GitHub API about
+every repository named in `allow.txt`, and fails unless each one answers as public. A 404
+fails too: to a caller who may not see it, a private repository looks like a missing one.
+**Run it before you push a change to `allow.txt`:**
 
 ```
 python check-allow-public.py
 ```
+
+It asks anonymously, or with the token in the environment variable `GITHUB_TOKEN`, as CI does.
+The token changes no verdict and is never printed. When GitHub refuses to answer, the check
+exits 2 and prints GitHub's reason and the rate limit.
 
 ### Private repositories: a private allow file
 
