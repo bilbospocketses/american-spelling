@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-27
+
+### Added
+
+- `allow.txt`: exceptions for verbatim license texts in two apps, `bilbospocketses/ws-scrcpy-web` and
+  `bilbospocketses/abs-app`. The words belong to the authors of those texts and stay as they are.
+
 ### Changed
 
 - `check-allow-public.py` asks GitHub with the token in `GITHUB_TOKEN` when there is one, and CI gives
@@ -112,7 +119,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or allow file, so a misconfigured run can never read as a pass.
 - Test suite on real git fixtures, with mutation checks, run on Linux and Windows.
 
-[Unreleased]: https://github.com/bilbospocketses/american-spelling/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/bilbospocketses/american-spelling/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/bilbospocketses/american-spelling/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/bilbospocketses/american-spelling/compare/v1.0.3...v1.1.0
 [1.0.3]: https://github.com/bilbospocketses/american-spelling/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/bilbospocketses/american-spelling/compare/v1.0.1...v1.0.2

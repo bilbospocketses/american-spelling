@@ -79,3 +79,17 @@ bilbospocketses/streamflex design/research/overlay/21-services-majors-a.md dialo
 
 # A proper name: the EndeavourOS Linux distribution
 bilbospocketses/streamflex design/research/overlay/24-linux-full-firefox.md endeavouros
+
+# Verbatim license texts of parts by others: the words are theirs and stay as they are
+bilbospocketses/ws-scrcpy-web THIRD-PARTY-NOTICES.md licence
+bilbospocketses/ws-scrcpy-web THIRD-PARTY-NOTICES.md labelled
+bilbospocketses/ws-scrcpy-web THIRD-PARTY-NOTICES.md maths
+
+# Verbatim license texts of parts by others (Ubuntu font license, OpenSSL, Glide) and a proper name (Eli Grey)
+bilbospocketses/abs-app THIRD-PARTY-NOTICES.md licence
+bilbospocketses/abs-app THIRD-PARTY-NOTICES.md colour
+bilbospocketses/abs-app THIRD-PARTY-NOTICES.md acknowledgement
+bilbospocketses/abs-app THIRD-PARTY-NOTICES.md grey
+bilbospocketses/abs-app scripts/third-party-parts.json licence
+bilbospocketses/abs-app scripts/third-party-parts.json colour
+bilbospocketses/abs-app scripts/third-party-parts.json acknowledgement
