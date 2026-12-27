@@ -28,11 +28,21 @@ WHAT THIS PINS, and the direction in which each defect would read as a pass:
     the repository its slug names (--repo-slug, else the origin remote URL),
     only on the paths its glob matches, never in a commit message; with no
     slug no entry applies and stderr says so; an entry with no reason, a
-    malformed line, or a word not in the list, and a named private file that
-    does not exist, are exit 2 rather than a silent no-op;
+    malformed line, a word not in the list, a word that is not lower-case
+    letters only (my_colour, bgColour: no piece can ever equal it), and a named
+    private file that does not exist, are exit 2 rather than a silent no-op;
+  * an unusual commit message or path hides nothing: a 0x1e in a message, a
+    textconv filter on a file, a space in a path (git ends that header line
+    with a tab); a file .gitattributes marks as binary is not read, as documented;
+  * the git settings log.showSignature and i18n.logOutputEncoding change nothing:
+    a signature is not read as message text, and no message is hidden;
+  * a path that the output's encoding cannot hold is printed escaped, and the exit
+    code stays the one of the table, also with no standard output at all;
+  * no git on the PATH, and a word list or allow file that is not UTF-8, are
+    exit 2 with BLOCKED, never the exit 1 of a finding;
   * check-allow-public.py passes only a 200 with "private": false, and fails
     a private repo, a 404, a rate limit or a network error (the API is mocked:
-    the suite stays offline);
+    the suite stays offline); without a gate script it can load it is exit 2;
   * the word list is the data file (words.txt, or --words): a word it lists is
     found, a word it does not list is not, and a malformed, duplicated,
     self-mapping, empty or missing list is exit 2;
@@ -45,13 +55,15 @@ WHAT THIS PINS, and the direction in which each defect would read as a pass:
   * a base ref that does not resolve is exit 2, and so is a SHALLOW clone --
     with no merge-base (it would compare against nothing) and with one whose
     parents are cut off (it would read history down to the cut);
-  * --all scans every tracked text file, skips binary files, and always exits 0;
+  * --all scans every tracked text file and skips binary files: findings exit 0,
+    setup errors exit 2;
   * MUTANTS: the gate is loaded by path and broken on purpose -- no camelCase
     cut, `_` or `-` kept inside a word, substring matching instead of whole
     words, the substring stems ignored, context and removed lines counted as
     added, the diff taken from main's tip, commit messages read over all
-    history -- and each mutant must
-    turn at least one of these cases red.
+    history or cut at a 0x1e, signatures shown, messages in the encoding of
+    the git settings, textconv filters on, the tab after a path kept -- and
+    each mutant must turn at least one of these cases red.
     A green suite is then evidence that the cases are sensitive to the gate,
     not merely compatible with it.
 
@@ -66,6 +78,7 @@ Exit: 0 all passed, 1 any failure.
 """
 import atexit
 import contextlib
+import http.client
 import importlib.util
 import io
 import os
@@ -420,7 +433,94 @@ def sc_compounds(run):
     return rows
 
 
-SCENARIOS = (sc_added_flagged, sc_untouched_not_flagged, sc_removed_not_flagged,
+def _build_message_separator():
+    repo = new_repo({"z.txt": "z\n"})
+    commit(repo, "docs: plain subject\n\nplain \x1e then the colour\nand whilst\n", {"c.txt": "c\n"})
+    commit(repo, "docs: a later one, grey", {"d.txt": "d\n"})
+    return repo
+
+
+def sc_message_separator(run):
+    code, out = run(cached(_build_message_separator))
+    got = findings(out)
+    return [("a 0x1e in a commit message hides nothing after it (exit 1, three findings)",
+             code == 1 and len(got) == 3, out),
+            ("...each named with its own commit and line",
+             any(re.match(r"commit [0-9a-f]{10}:3: colour -> color", g) for g in got)
+             and any(re.match(r"commit [0-9a-f]{10}:4: whilst -> while", g) for g in got)
+             and any(re.match(r"commit [0-9a-f]{10}:1: grey -> gray", g) for g in got), got)]
+
+
+def _build_signed_message():
+    repo = new_repo({"z.txt": "z\n"})
+    commit(repo, "docs: the colour", {"c.txt": "c\n"})
+    # A signed commit without a key: git shows whatever the signature program says. This one
+    # is Python, which knows none of gpg's options and says so.
+    raw = git(repo, "cat-file", "commit", "HEAD")
+    head, _, message = raw.partition("\n\n")
+    write(repo, ".git/signed", head + "\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n AAAA\n"
+                               " -----END PGP SIGNATURE-----\n\n" + message)
+    sha = git(repo, "hash-object", "-t", "commit", "-w", "--no-filters",
+              os.path.join(repo, ".git", "signed")).strip()
+    git(repo, "update-ref", "refs/heads/feat", sha)
+    git(repo, "config", "gpg.program", pathlib.Path(sys.executable).as_posix())
+    git(repo, "config", "log.showSignature", "true")
+    return repo
+
+
+def sc_signed_message(run):
+    repo = cached(_build_signed_message)
+    code, out = run(repo)
+    shown = git(repo, "log", "-1", "--format=%H%n%B", "HEAD")
+    sha = git(repo, "rev-parse", "HEAD").strip()
+    return [("fixture: git does show text of the signature program before the message",
+             not shown.startswith(sha) and sha in shown, shown),
+            ("log.showSignature: the signature is not read as message text (exit 1, one finding)",
+             code == 1 and findings(out) == ["commit %s:1: colour -> color" % sha[:10]], out)]
+
+
+def _build_message_encoding():
+    repo = new_repo({"z.txt": "z\n"})
+    commit(repo, "docs: the colour", {"c.txt": "c\n"})
+    git(repo, "config", "i18n.logOutputEncoding", "UTF-16")
+    return repo
+
+
+def sc_message_encoding(run):
+    repo = cached(_build_message_encoding)
+    code, out = run(repo)
+    sha = git(repo, "rev-parse", "HEAD").strip()
+    return [("i18n.logOutputEncoding hides no commit message (exit 1)",
+             code == 1 and findings(out) == ["commit %s:1: colour -> color" % sha[:10]], out)]
+
+
+def _build_textconv():
+    repo = new_repo({".gitattributes": "*.up diff=hide\n", "a.up": "plain\n"})
+    git(repo, "config", "diff.hide.textconv", "echo hidden")
+    commit(repo, "edit a filtered file", {"a.up": "plain\nthe colour\n"})
+    return repo
+
+
+def sc_textconv(run):
+    code, out = run(cached(_build_textconv))
+    return [("a textconv filter does not hide an added line (exit 1)",
+             code == 1 and findings(out) == ["a.up:2: colour -> color"], out)]
+
+
+def _build_space_path():
+    repo = new_repo({"z.txt": "z\n"})
+    commit(repo, "a path with a space", {"doc dir/has space.txt": "the colour\n"})
+    return repo
+
+
+def sc_space_path(run):
+    code, out = run(cached(_build_space_path))
+    return [("a path with a space is named without git's trailing tab (exit 1)",
+             code == 1 and findings(out) == ["doc dir/has space.txt:1: colour -> color"], out)]
+
+
+SCENARIOS = (sc_message_separator, sc_signed_message, sc_message_encoding, sc_textconv, sc_space_path,
+             sc_added_flagged, sc_untouched_not_flagged, sc_removed_not_flagged,
              sc_renamed_not_flagged, sc_main_moved, sc_merges_main, sc_identifiers, sc_false_positives,
              sc_marker, sc_commit_message, sc_compounds)
 
@@ -495,7 +595,9 @@ def test_allow_slug():
 def test_allow_slug_from_remote():
     allow = allow_file(ACME_ALLOW)
     for url in ("https://github.com/acme/widgets.git", "https://github.com/acme/widgets",
-                "git@github.com:acme/widgets.git", "ssh://git@github.com/acme/widgets.git"):
+                "git@github.com:acme/widgets.git", "ssh://git@github.com/acme/widgets.git",
+                "http://127.0.0.1:8080/git/acme/widgets", "gh:acme/widgets",
+                "[::1]:acme/widgets.git", "git@[::1]:acme/widgets"):
         repo = _build_draw()
         git(repo, "remote", "add", "origin", url)
         code, out, err = run_cli_split(repo, "--allow-file", allow)
@@ -511,12 +613,15 @@ def test_allow_slug_from_remote():
     repo = cached(_build_draw)  # no origin remote at all
     code, out, err = run_cli_split(repo, "--allow-file", allow)
     check("no --repo-slug and no origin remote: no entry applies, and stderr says so",
-          code == 1 and len(findings(out)) == 3 and "no allow.txt entry applies" in err, out + err)
-    repo = _build_draw()
-    git(repo, "remote", "add", "origin", "not a url")
-    code, out, err = run_cli_split(repo, "--allow-file", allow)
-    check("an origin remote with no owner/repo in it: no entry applies, and stderr says so",
-          code == 1 and len(findings(out)) == 3 and "no allow.txt entry applies" in err, out + err)
+          code == 1 and len(findings(out)) == 3 and "no allow-file entry applies" in err, out + err)
+    for url in ("not a url", "/srv/git/acme/widgets", "../acme/widgets", "C:/git/acme/widgets",
+                "file:///srv/git/acme/widgets"):
+        repo = _build_draw()
+        git(repo, "remote", "add", "origin", url)
+        code, out, err = run_cli_split(repo, "--allow-file", allow)
+        check("an origin remote that names no host (%s) gives no slug: no entry applies, and "
+              "stderr says so" % url,
+              code == 1 and len(findings(out)) == 3 and "no allow-file entry applies" in err, out + err)
 
 
 def test_allow_file_errors():
@@ -526,6 +631,11 @@ def test_allow_file_errors():
             ("a blank line between the reason and the entry", "# why\n\nacme/widgets lib/** colour\n",
              "reason"),
             ("a word the list does not know", "# why\nacme/widgets lib/** promise\n", "promise"),
+            ("a word with `_` in it", "# why\nacme/widgets lib/** my_colour\n", "my_colour"),
+            ("a word with `-` in it", "# why\nacme/widgets lib/** my-colour\n", "my-colour"),
+            ("a word with a digit in it", "# why\nacme/widgets lib/** colour2\n", "colour2"),
+            ("a camelCase word", "# why\nacme/widgets lib/** bgColour\n", "bgColour"),
+            ("an upper-case word", "# why\nacme/widgets lib/** COLOUR\n", "COLOUR"),
             ("an entry with no slug", "# why\nlib/** colour\n", "owner/repo"),
             ("an entry with four fields", "# why\nacme/widgets lib/** colour extra\n", "owner/repo"),
             ("a slug that is not owner/repo", "# why\nacme lib/** colour\n", "slug")):
@@ -537,6 +647,15 @@ def test_allow_file_errors():
     code, out = run_cli(repo, "--allow-file", allow_file("# why\nother/repo ** promise\n"),
                         "--repo-slug", "acme/widgets")
     check("allow file: a bad entry for another repository is still exit 2", code == 2, out)
+
+
+def test_allow_space_path():
+    repo = cached(_build_space_path)
+    for glob in ("doc?dir/has?space.txt", "**/*.txt"):
+        code, out = run_cli(repo, "--allow-file", allow_file("# why\nacme/w %s colour\n" % glob),
+                            "--repo-slug", "acme/w")
+        check("allow: the glob %s matches a path with a space (exit 0)" % glob,
+              code == 0 and not findings(out), out)
 
 
 def test_allow_never_in_commit_messages():
@@ -677,6 +796,24 @@ def test_allow_public_check():
           checker.verdict("x/y", _fake_fetcher({"x/y": (200, {})})).startswith("error"))
     check("public check: a network failure is an error",
           checker.verdict("x/y", _fake_fetcher({"x/y": OSError("offline")})).startswith("error"))
+    try:
+        got = checker.verdict("x/y", _fake_fetcher({"x/y": http.client.IncompleteRead(b"{", 9)}))
+    except http.client.HTTPException as exc:  # a traceback is exit 1, the code of a private repo
+        got = repr(exc)
+    check("public check: an answer cut off in its body is an error", got.startswith("error"), got)
+    with open(os.path.join(REPO, "check-allow-public.py"), encoding="utf-8") as fh:
+        program = fh.read()
+    for label, gate_text in (("missing", None), ("broken", "def (\n")):
+        folder = tempfile.mkdtemp(prefix="gate-%s-" % label)
+        write(folder, "check-allow-public.py", program)
+        if gate_text is not None:
+            write(folder, "check-american-spelling.py", gate_text)
+        p = subprocess.run([sys.executable, os.path.join(folder, "check-allow-public.py")],
+                           capture_output=True)
+        said = p.stdout.decode("utf-8", "replace")
+        check("public check: a %s gate script is exit 2 with BLOCKED, named" % label,
+              p.returncode == 2 and "BLOCKED: " in said and "check-american-spelling.py" in said,
+              said + p.stderr.decode("utf-8", "replace"))
     seen = []
 
     def counting(slug):
@@ -692,10 +829,39 @@ def test_allow_public_check():
         code = checker.main(["--allow-file", allow_file("# a\npub/one ** colour\n")],
                             fetcher=fetcher)
     check("public check: a file naming only public repos passes (exit 0)", code == 0)
-    with contextlib.redirect_stdout(io.StringIO()):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
         code = checker.main(["--allow-file", allow_file("# a\nx/y ** colour\n")],
                             fetcher=_fake_fetcher({"x/y": (500, None)}))
-    check("public check: an unconfirmed repo is exit 2", code == 2)
+    check("public check: an unconfirmed repo is exit 2 with BLOCKED, never `all public`",
+          code == 2 and "BLOCKED: " in out.getvalue() and "all public" not in out.getvalue(),
+          out.getvalue())
+    table["x/y"] = (500, None)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = checker.main(["--allow-file", allow_file("# a\npriv/two ** colour\nx/y ** colour\n")],
+                            fetcher=fetcher)
+    check("public check: a private repo beside an unconfirmed one is exit 1, and both are said",
+          code == 1 and "FAIL: " in out.getvalue() and "BLOCKED: " in out.getvalue(), out.getvalue())
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = checker.main(["--allow-file", allow, "--words", os.path.join(TMP_ROOT, "no-words.txt")],
+                            fetcher=fetcher)
+    check("public check: a missing word list is exit 2, and the allow file is not blamed",
+          code == 2 and "no-words.txt" in out.getvalue() and allow not in out.getvalue(), out.getvalue())
+    folder = tempfile.mkdtemp(prefix="latin-")
+    write(folder, "bad.txt", b"# caf\xe9\npub/one ** colour\n")
+    bad = os.path.join(folder, "bad.txt")
+    for flag, what in (("--words", "word list"), ("--allow-file", "allow file")):
+        out = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(out):
+                code = checker.main([flag, bad], fetcher=fetcher)
+        except UnicodeDecodeError as exc:  # a traceback is exit 1, the code of a private repo
+            code = repr(exc)
+        check("public check: %s with a file that is not UTF-8 is exit 2 with BLOCKED, named" % flag,
+              code == 2 and "BLOCKED: %s %s: " % (what, bad) in out.getvalue(),
+              "%s %s" % (code, out.getvalue()))
     with contextlib.redirect_stdout(io.StringIO()):
         code = checker.main(["--allow-file", allow_file("pub/one ** colour\n")], fetcher=fetcher)
     check("public check: a malformed allow file is exit 2", code == 2)
@@ -831,7 +997,7 @@ def test_repo_option():
 def test_cli_basics():
     code, out = run_cli(None, "--version")
     check("--version prints the version and exits 0",
-          code == 0 and out.strip() == "american-spelling 1.0.3", out)
+          code == 0 and out.strip() == "american-spelling 1.1.0", out)
     code, out = run_cli(None, "--no-such-flag")
     check("an unknown flag is exit 2", code == 2, out)
     code, out = run_cli(None, "--help")
@@ -854,6 +1020,32 @@ def test_missing_base():
     check("a base ref that does not resolve is exit 2, named", code == 2 and "no-such-branch" in out, out)
     code, out = run_cli(tempfile.mkdtemp(prefix="not-a-repo-"))
     check("a directory that is not a git work tree is exit 2", code == 2, out)
+
+
+def test_marked_binary():
+    repo = new_repo({".gitattributes": "*.lock -diff\n*.dat binary\n"})
+    commit(repo, "marked files", {"a.lock": "the colour\n", "b.dat": "the colour\n"})
+    code, out = run_cli(repo)
+    check("a text file that .gitattributes marks as binary is not read, as the README says (exit 0)",
+          code == 0 and not findings(out), out)
+
+
+def test_blocked_not_a_finding():
+    repo = cached(_build_added)
+    env = dict(os.environ)
+    env["PATH"] = tempfile.mkdtemp(prefix="no-git-")
+    code, out = run_cli(repo, env=env)
+    check("no git on the PATH is exit 2 with BLOCKED, and names git",
+          code == 2 and "BLOCKED: cannot run git" in out and "Traceback" not in out, out)
+    folder = tempfile.mkdtemp(prefix="latin-")
+    write(folder, "bad.txt", b"# caf\xe9\nacme/widgets lib/** colour\n")
+    bad = os.path.join(folder, "bad.txt")
+    for flag, what in (("--words", "word list"), ("--allow-file", "allow file"),
+                       ("--private-allow", "allow file")):
+        code, out = run_cli(repo, flag, bad)
+        check("%s with a file that is not UTF-8 is exit 2 with BLOCKED, named" % flag,
+              code == 2 and "BLOCKED: %s" % what in out and "bad.txt" in out
+              and "Traceback" not in out, out)
 
 
 def test_shallow_clone():
@@ -918,6 +1110,47 @@ def test_all_mode():
                           "old.txt:2: grey -> gray"], got)
     check("--all: a summary with the count and the top words",
           "3 British word(s) in 2 file(s)" in out and "top: " in out, out)
+    code, out = run_cli(repo, "--all", "--words", os.path.join(TMP_ROOT, "no-words.txt"))
+    check("--all: what stops the gate from starting is still exit 2", code == 2, out)
+
+
+def test_unencodable_path():
+    name = "\u65e5\u672c.txt"
+    shown = "\\u65e5\\u672c.txt"
+    env = dict(os.environ, PYTHONIOENCODING="cp1252")
+    repo = new_repo({"z.txt": "z\n"})
+    commit(repo, "plain", {name: "the colour\n"})
+    code, out = run_cli(repo, "--all", env=env)
+    check("--all: a path the output cannot encode is printed escaped, still exit 0",
+          code == 0 and findings(out) == [shown + ":1: colour -> color"], out)
+    code, out = run_cli(repo, env=env)
+    check("a finding in a path the output cannot encode is printed escaped (exit 1)",
+          code == 1 and findings(out) == [shown + ":1: colour -> color"], out)
+    code, out = run_cli(repo, "--words", os.path.join(TMP_ROOT, name), env=env)
+    check("a missing word list whose name the output cannot encode is exit 2 with BLOCKED",
+          code == 2 and "BLOCKED: word list" in out and shown in out and "Traceback" not in out, out)
+    p = subprocess.run([sys.executable, os.path.join(REPO, "check-allow-public.py"),
+                        "--words", os.path.join(TMP_ROOT, name)], capture_output=True, env=env)
+    out = p.stdout.decode("utf-8", "replace") + p.stderr.decode("utf-8", "replace")
+    check("public check: the same, exit 2 with BLOCKED",
+          p.returncode == 2 and "BLOCKED: word list" in out and shown in out, out)
+
+
+# Python sets sys.stdout to None when it starts with a closed standard output.
+NO_STDOUT = ("import runpy, sys; sys.stdout = None; sys.argv = sys.argv[1:]; "
+             "runpy.run_path(sys.argv[0], run_name='__main__')")
+
+
+def test_no_stdout():
+    repo = new_repo({"z.txt": "z\n"})
+    commit(repo, "plain", {"a.txt": "the color\n"})
+    p = subprocess.run([sys.executable, "-c", NO_STDOUT, GATE, "--repo", repo], capture_output=True)
+    check("no standard output: a clean branch is still exit 0",
+          p.returncode == 0, p.stderr.decode("utf-8", "replace"))
+    p = subprocess.run([sys.executable, "-c", NO_STDOUT, os.path.join(REPO, "check-allow-public.py"),
+                        "--words", os.path.join(TMP_ROOT, "no-words.txt")], capture_output=True)
+    check("public check: no standard output and a missing word list is still exit 2",
+          p.returncode == 2, p.stderr.decode("utf-8", "replace"))
 
 
 def test_units():
@@ -968,6 +1201,14 @@ def test_units():
                for hit in gate.scan_line(ln, words, stems)]
     check("the gate's code (outside its docstring) spells no listed word: the list is data only",
           not in_code, in_code)
+    check("diff header: git's tab after a name with a space goes, also after a quoted name",
+          [gate._diff_path(h) for h in ("+++ b/a b.txt\t", '+++ "b/a \\"q\\" b.txt"\t', "+++ b/a.txt",
+                                        '+++ "b/tab\\t"', "+++ /dev/null")]
+          == ["a b.txt", 'a "q" b.txt', "a.txt", "tab\t", None])
+    check("diff header: a quoted name keeps its letters, raw or as octal escapes",
+          [gate._diff_path(h) for h in ('+++ "b/\u65e5 \\"q\\" \u00e9.txt"\t',
+                                        '+++ "b/\\346\\227\\245 \\\\ x"\t')]
+          == ['\u65e5 "q" \u00e9.txt', "\u65e5 \\ x"])
     rx = gate.glob_to_regex("lib/**/*.py")
     check("glob: **/ spans zero or more directories, * stays in one",
           bool(rx.match("lib/a.py")) and bool(rx.match("lib/x/y/a.py")) and not rx.match("lib/a.txt")
@@ -1036,12 +1277,12 @@ def _diff_rewrite(prefix_to_plus, unified):
     return patch
 
 
-def _git_arg(old, new):
+def _git_arg(old, new, command="diff"):
     def patch(mod):
         real = mod.git
 
         def git(repo, args):
-            if args[:1] == ["diff"]:
+            if args[:1] == [command]:
                 args = [new if a == old else a for a in args]
             return real(repo, args)
         mod.git = git
@@ -1068,6 +1309,19 @@ def _diff_from_tip(mod):
     mod.git = git
 
 
+def _messages_cut_at_1e(mod):
+    real = mod.commit_messages
+
+    def commit_messages(repo, rev_range):
+        for sha, body in real(repo, rev_range):
+            yield sha, body.split("\x1e")[0]
+    mod.commit_messages = commit_messages
+
+
+def _tab_kept(mod):
+    mod._diff_path = lambda header: header[6:]
+
+
 def _no_marker(mod):
     mod.MARKER = "\x00never on a line\x00"
 
@@ -1086,6 +1340,13 @@ MUTANTS = (
     ("diff taken from main's tip, not the merge-base", _diff_from_tip, "a line main deleted"),
     ("commit messages read over all history", _messages_all_history,
      "branch merges main: main's and the base's commit messages"),
+    ("a commit message cut at a 0x1e", _messages_cut_at_1e, "a 0x1e in a commit message"),
+    ("signatures shown with the messages", _git_arg("--no-show-signature", "--show-signature", "log"),
+     "log.showSignature: the signature"),
+    ("messages in the encoding of the git settings", _git_arg("--encoding=UTF-8", "--encoding=UTF-16", "log"),
+     "i18n.logOutputEncoding hides no commit message"),
+    ("textconv filters on", _git_arg("--no-textconv", "--textconv"), "a textconv filter does not hide"),
+    ("git's tab after a path with a space kept", _tab_kept, "a path with a space is named"),
     ("the inline marker ignored", _no_marker, "the inline marker skips its line"),
 )
 
@@ -1106,11 +1367,12 @@ def test_mutants():
 
 def main():
     for t in (test_units, test_cli_basics, test_real_gate, test_allow_slug,
-              test_allow_slug_from_remote, test_allow_file_errors,
-              test_allow_never_in_commit_messages, test_allow_substring, test_bundled_allow,
+              test_allow_slug_from_remote, test_allow_file_errors, test_unencodable_path, test_no_stdout,
+              test_allow_space_path, test_allow_never_in_commit_messages, test_allow_substring, test_bundled_allow,
               test_private_allow,
               test_allow_public_check, test_words_file,
-              test_self_skip, test_repo_option, test_binary_and_deleted, test_missing_base,
+              test_self_skip, test_repo_option, test_binary_and_deleted, test_marked_binary,
+              test_blocked_not_a_finding, test_missing_base,
               test_shallow_clone, test_all_mode, test_mutants):
         try:
             t()

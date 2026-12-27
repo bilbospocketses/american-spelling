@@ -42,16 +42,21 @@ any other hit, and an allow entry naming either the stem or the whole piece exem
 With `B` = the merge-base of `HEAD` and `--base` (default `origin/main`), the gate reads:
 
 - every line **added** in `git diff B HEAD`. Renames are detected, so a moved file is not
-  a rewritten one, and binary and deleted files carry no added lines;
+  a rewritten one, and deleted files carry no added lines. Neither do binary files: the ones
+  git recognizes by their content, and the ones your `.gitattributes` marks as `binary` or
+  `-diff`, even when they hold text. A `textconv` filter is ignored;
 - every line of every **commit message** in `B..HEAD`.
 
 Text that already existed is not scanned: it is fixed when someone touches it. A branch that
 merges `main` is checked for its own lines and messages, never for `main`'s.
 
+Files are read as UTF-8 with LF or CRLF line endings.
+
 The gate never sees **file names, pull request titles or pull request bodies**. Those should
 use American spelling too, but nothing here checks them.
 
-`--all` scans every tracked text file instead. It is for audits: it reports and always exits 0.
+`--all` scans every tracked text file instead, as it is in the work tree; a tracked symbolic link
+is read through to the file it points at. It is for audits: it reports, and findings exit 0 too.
 
 ## Exceptions
 
@@ -69,9 +74,12 @@ parameter name, a protocol value, or a file name another system owns.
      that follows it, up to the next blank line.
    - `owner/repo` selects the repository the entry applies to (case-insensitive). Globs are
      relative to that repository's root: `*` and `?` stay inside one directory, `**/` spans
-     any number of directories, and `**` on its own matches every path.
-   - The word is lower case and must be in `words.txt`, or contain one of its substring
-     stems: a stem exempts every compound that contains it, a whole piece exempts only itself.
+     any number of directories, and `**` on its own matches every path. An entry cannot hold
+     a space: for a path with one, write `?` in its place.
+   - The word is lower-case letters only, because the gate compares single pieces: for an
+     identifier, name the piece that the gate reports. It must be in `words.txt`, or contain one
+     of its substring stems: a stem exempts every compound that contains it, a whole piece
+     exempts only itself.
    - An entry with no reason, a malformed line or a word the gate could never flag stops the
      gate with exit 2.
      A mistake in an allow file is never a silent no-op.
@@ -106,7 +114,9 @@ file is read. A path that is given but does not exist stops the gate with exit 2
 
 Allow entries apply only to the repository they name. The gate takes the name from
 `--repo-slug <owner/repo>`, or derives it from the scanned repository's `origin` remote URL
-(HTTPS or SSH). If neither works, no allow entry applies, and the gate says so on stderr.
+(HTTPS or SSH; a local path names no repository). A one-letter SSH host alias, `x:owner/repo`, looks
+like a Windows drive and names none either. If neither works, no allow entry applies, and the gate
+says so on stderr.
 
 ## Command line
 
@@ -122,8 +132,8 @@ python check-american-spelling.py [--repo PATH] [--base REF] [--repo-slug OWNER/
 | `--repo-slug OWNER/REPO` | from the `origin` remote URL | Selects this repository's entries in the allow files. |
 | `--private-allow PATH` | `$AMERICAN_SPELLING_PRIVATE_ALLOW`, else none | The private allow file. |
 | `--words PATH` | `words.txt` beside the script | The word list. |
-| `--all` | off | Scan every tracked text file. Report only; always exits 0. |
-| `--version` | | Print `american-spelling 1.0.3` and exit. |
+| `--all` | off | Scan every tracked text file. Report only; findings exit 0 too. |
+| `--version` | | Print `american-spelling 1.1.0` and exit. |
 
 `--allow-file PATH` replaces the bundled `allow.txt`. It exists for the test suite only.
 
@@ -131,9 +141,9 @@ python check-american-spelling.py [--repo PATH] [--base REF] [--repo-slug OWNER/
 
 | Code | Meaning |
 |---|---|
-| 0 | Clean (and always, with `--all`). |
+| 0 | Clean. With `--all`, also when there are findings. |
 | 1 | British spelling found. Each finding prints as `path:line: word -> american` (or `path:line: piece (contains stem) -> american` for a substring hit), or `commit <sha>:<line>: ...` for a commit message. |
-| 2 | Usage error; a word list or allow file that is missing or malformed; a base ref that does not resolve; a **shallow** clone; or no merge-base. |
+| 2 | Usage error; no `git`; a word list or allow file that is missing, malformed or not UTF-8; a base ref that does not resolve; a **shallow** clone; or no merge-base. |
 
 A shallow clone is refused even when a merge-base exists. With the merge-base's parents cut
 off, `B..HEAD` would walk the whole history and fail on old commit messages. Note that
@@ -151,7 +161,7 @@ Replace `<commit-sha>` below with the full commit SHA the tag points at. A file 
 the SHA of the commit it is part of, so this one prints it:
 
 ```
-git ls-remote https://github.com/bilbospocketses/american-spelling.git 'refs/tags/v1.0.3^{}'
+git ls-remote https://github.com/bilbospocketses/american-spelling.git 'refs/tags/v1.1.0^{}'
 ```
 
 The base branch comes from the repository, so the snippet works whether your default branch
@@ -183,7 +193,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bilbospocketses/american-spelling
-          ref: <commit-sha>  # v1.0.3
+          ref: <commit-sha>  # v1.1.0
           path: .american-spelling
           persist-credentials: false
 
@@ -226,7 +236,7 @@ verbatim quote, not for clearing old history.
 ## Use it anywhere else
 
 ```
-git clone --branch v1.0.3 https://github.com/bilbospocketses/american-spelling.git
+git clone --branch v1.1.0 https://github.com/bilbospocketses/american-spelling.git
 git -C <your-repo> fetch origin main          # no --depth: the gate needs full history
 python american-spelling/check-american-spelling.py --repo <your-repo> --base origin/main
 ```
@@ -242,7 +252,7 @@ python check-allow-public.py    # needs the network: every allow.txt repository 
 ```
 
 The suite builds real git repositories in a temporary directory. It also breaks the gate on
-purpose in twelve ways (no camelCase cut, substring matching, ignoring the substring stems,
+purpose in seventeen ways (no camelCase cut, substring matching, ignoring the substring stems,
 diffing from `main`'s tip, reading commit messages over all history, and more) and checks that
 each break turns a case red. CI runs it on Linux and Windows, and runs the gate on this repository's own pull requests.
 When the gate checks its own repository, it skips the files that have to spell the British
