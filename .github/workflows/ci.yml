@@ -5,7 +5,8 @@
 #   - tests (ubuntu, windows): the suite on real git fixtures, offline;
 #   - spelling: the gate run on this repository itself (added lines + commit messages). On a push
 #     to main there is nothing to compare, so it checks nothing there: the pull request did;
-#   - allow-public: every repository named in allow.txt is public.
+#   - allow-public: every repository named in allow.txt is public. It asks GitHub with the job's own
+#     token, which may only read this repository: the anonymous limit is shared by many runners.
 # No job is path-filtered: a required check must report on every pull request.
 #
 # All actions are pinned to commit SHAs (the repository enforces sha_pinning_required),
@@ -95,6 +96,8 @@ jobs:
 
       - name: Every repository named in allow.txt is public
         run: bash .github/scripts/stall-watch.sh --name "allow-public" -- python check-allow-public.py
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
   build-and-test:
     needs: [tests, spelling, allow-public]

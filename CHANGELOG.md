@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `check-allow-public.py` asks GitHub with the token in `GITHUB_TOKEN` when there is one, and CI gives
+  it the job's own. Anonymous questions share one small limit with every caller at the same address,
+  and a refusal (HTTP 403) turned `main` red. What passes is as strict as before.
+- When GitHub refuses to answer, `check-allow-public.py` prints its message and the rate-limit headers,
+  and never the token.
+
 ## [1.1.0] - 2026-12-26
 
 ### Changed

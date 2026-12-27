@@ -1,8 +1,8 @@
 # allow.txt -- the PUBLIC allow list for check-american-spelling.py.
 #
 # It may name PUBLIC repositories only. CI runs check-allow-public.py, which
-# fails unless every repository named here answers the unauthenticated GitHub
-# API as public; run it yourself before pushing a change to this file.
+# fails unless the GitHub API says of every repository named here that it is
+# public; run it yourself before pushing a change to this file.
 # Private repositories keep their exceptions in a private allow file outside
 # this repository (see the README, "Private repositories").
 #
