@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-26
+
 ### Changed
 
 - **An allow entry whose word is not lower-case letters only stops the gate with exit 2.** Words with
@@ -102,7 +104,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or allow file, so a misconfigured run can never read as a pass.
 - Test suite on real git fixtures, with mutation checks, run on Linux and Windows.
 
-[Unreleased]: https://github.com/bilbospocketses/american-spelling/compare/v1.0.3...HEAD
+[Unreleased]: https://github.com/bilbospocketses/american-spelling/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/bilbospocketses/american-spelling/compare/v1.0.3...v1.1.0
 [1.0.3]: https://github.com/bilbospocketses/american-spelling/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/bilbospocketses/american-spelling/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/bilbospocketses/american-spelling/compare/v1.0.0...v1.0.1
