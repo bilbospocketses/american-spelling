@@ -138,7 +138,7 @@ python check-american-spelling.py [--repo PATH] [--base REF] [--repo-slug OWNER/
 | `--private-allow PATH` | `$AMERICAN_SPELLING_PRIVATE_ALLOW`, else none | The private allow file. |
 | `--words PATH` | `words.txt` beside the script | The word list. |
 | `--all` | off | Scan every tracked text file. Report only; findings exit 0 too. |
-| `--version` | | Print `american-spelling 1.1.1` and exit. |
+| `--version` | | Print `american-spelling 1.1.2` and exit. |
 
 `--allow-file PATH` replaces the bundled `allow.txt`. It exists for the test suite only.
 
@@ -166,7 +166,7 @@ Replace `<commit-sha>` below with the full commit SHA the tag points at. A file 
 the SHA of the commit it is part of, so this one prints it:
 
 ```
-git ls-remote https://github.com/bilbospocketses/american-spelling.git 'refs/tags/v1.1.1^{}'
+git ls-remote https://github.com/bilbospocketses/american-spelling.git 'refs/tags/v1.1.2^{}'
 ```
 
 The base branch comes from the repository, so the snippet works whether your default branch
@@ -198,7 +198,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: bilbospocketses/american-spelling
-          ref: <commit-sha>  # v1.1.1
+          ref: <commit-sha>  # v1.1.2
           path: .american-spelling
           persist-credentials: false
 
@@ -241,7 +241,7 @@ verbatim quote, not for clearing old history.
 ## Use it anywhere else
 
 ```
-git clone --branch v1.1.1 https://github.com/bilbospocketses/american-spelling.git
+git clone --branch v1.1.2 https://github.com/bilbospocketses/american-spelling.git
 git -C <your-repo> fetch origin main          # no --depth: the gate needs full history
 python american-spelling/check-american-spelling.py --repo <your-repo> --base origin/main
 ```
