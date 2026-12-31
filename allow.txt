@@ -93,3 +93,16 @@ bilbospocketses/abs-app THIRD-PARTY-NOTICES.md grey
 bilbospocketses/abs-app scripts/third-party-parts.json licence
 bilbospocketses/abs-app scripts/third-party-parts.json colour
 bilbospocketses/abs-app scripts/third-party-parts.json acknowledgement
+
+# Files of the upstream project, advplyr/audiobookshelf-app, kept as they are there: its spelling in two
+# download files, and French words in its French translation
+bilbospocketses/abs-app android/app/src/main/java/com/audiobookshelf/app/managers/DownloadItemManager.kt cancelled
+bilbospocketses/abs-app android/app/src/main/java/com/audiobookshelf/app/managers/InternalDownloadManager.kt cancelled
+bilbospocketses/abs-app strings/fr.json synchronisation
+bilbospocketses/abs-app strings/fr.json initialisation
+bilbospocketses/abs-app strings/fr.json initialise
+bilbospocketses/abs-app strings/fr.json utiliser
+bilbospocketses/abs-app strings/fr.json initialiser
+bilbospocketses/abs-app strings/fr.json utilise
+bilbospocketses/abs-app strings/fr.json utilisation
+bilbospocketses/abs-app strings/fr.json synchroniser

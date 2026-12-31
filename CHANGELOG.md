@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-31
+
+### Added
+
+- `allow.txt`: ten exceptions for `bilbospocketses/abs-app`, in three files that come from the upstream
+  project and stay as they are there: two download files, and French words in the French translation.
+
 ## [1.1.1] - 2026-12-27
 
 ### Added
@@ -119,7 +126,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or allow file, so a misconfigured run can never read as a pass.
 - Test suite on real git fixtures, with mutation checks, run on Linux and Windows.
 
-[Unreleased]: https://github.com/bilbospocketses/american-spelling/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/bilbospocketses/american-spelling/compare/v1.1.2...HEAD
+[1.1.2]: https://github.com/bilbospocketses/american-spelling/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/bilbospocketses/american-spelling/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/bilbospocketses/american-spelling/compare/v1.0.3...v1.1.0
 [1.0.3]: https://github.com/bilbospocketses/american-spelling/compare/v1.0.2...v1.0.3

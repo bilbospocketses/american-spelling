@@ -708,19 +708,25 @@ def test_bundled_allow():
     entries = gate.load_allow(os.path.join(REPO, "allow.txt"), words, stems)
     ws = set((e[2], e[3]) for e in entries if e[0] == "bilbospocketses/ws-scrcpy-web")
     check("bundled allow.txt parses against words.txt and holds the classified ws-scrcpy-web entries",
-          len(entries) == 41 and len(ws) == 30
+          len(entries) == 51 and len(ws) == 30
           and ("src/common/ScanMessage.ts", "cancelled") in ws
           and ("src/server/pairing/qr.ts", "centred") in ws
           and ("src/app/player/h265-utils.ts", "colour") in ws
           and set(e for e in ws if e[0] == "THIRD-PARTY-NOTICES.md")
           == {("THIRD-PARTY-NOTICES.md", w) for w in ("licence", "labelled", "maths")}, sorted(ws))
     aa = set((e[2], e[3]) for e in entries if e[0] == "bilbospocketses/abs-app")
-    check("bundled allow.txt holds the seven abs-app entries",
+    kt = "android/app/src/main/java/com/audiobookshelf/app/managers/"
+    check("bundled allow.txt holds the seventeen abs-app entries",
           aa == {("THIRD-PARTY-NOTICES.md", "licence"), ("THIRD-PARTY-NOTICES.md", "colour"),
                  ("THIRD-PARTY-NOTICES.md", "acknowledgement"), ("THIRD-PARTY-NOTICES.md", "grey"),
                  ("scripts/third-party-parts.json", "licence"),
                  ("scripts/third-party-parts.json", "colour"),
-                 ("scripts/third-party-parts.json", "acknowledgement")}, sorted(aa))
+                 ("scripts/third-party-parts.json", "acknowledgement"),
+                 ("%sDownloadItemManager.kt" % kt, "cancelled"),
+                 ("%sInternalDownloadManager.kt" % kt, "cancelled")}
+          | {("strings/fr.json", w) for w in
+             ("synchronisation", "initialisation", "initialise", "utiliser", "initialiser", "utilise",
+              "utilisation", "synchroniser")}, sorted(aa))
     sf = set((e[2], e[3]) for e in entries if e[0] == "bilbospocketses/streamflex")
     check("bundled allow.txt holds the four streamflex entries",
           sf == {("src/external/nanosvg.h", "grey"),
@@ -1133,7 +1139,7 @@ def test_repo_option():
 def test_cli_basics():
     code, out = run_cli(None, "--version")
     check("--version prints the version and exits 0",
-          code == 0 and out.strip() == "american-spelling 1.1.1", out)
+          code == 0 and out.strip() == "american-spelling 1.1.2", out)
     code, out = run_cli(None, "--no-such-flag")
     check("an unknown flag is exit 2", code == 2, out)
     code, out = run_cli(None, "--help")
